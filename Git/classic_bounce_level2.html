@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Classic Bounce — Level 2</title>
+  <style>
+    :root{--bg:#071025;--accent:#ffdd57;--muted:#9aa6bf}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#e6eef8;background:linear-gradient(180deg,var(--bg),#021022);}
+    .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+    .game-card{width:860px;background:linear-gradient(180deg,#07102766,#07122788);border-radius:12px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,0.6)}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0;color:var(--accent)}
+    .meta{color:var(--muted);font-size:13px}
+    #gameCanvas{display:block;background:#041022;border-radius:8px;width:100%;height:520px}
+    .controls{display:flex;gap:12px;align-items:center;margin-top:12px}
+    .btn{background:#0b1730;color:var(--accent);border:1px solid #123; padding:8px 12px;border-radius:8px;cursor:pointer}
+    .btn:active{transform:translateY(1px)}
+    .status{margin-left:auto;color:var(--muted);font-size:14px}
+    .footer{color:var(--muted);font-size:13px;margin-top:8px}
+    @media (max-width:920px){.game-card{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="game-card">
+      <header>
+        <h1>Classic Bounce — Levels 1 & 2</h1>
+        <div class="meta">Use ← → or Mouse / Touch • Clear bricks to advance</div>
+      </header>
+
+      <canvas id="gameCanvas" width="820" height="520" aria-label="Classic Bounce canvas"></canvas>
+
+      <div class="controls">
+        <button id="startBtn" class="btn">Start / Restart</button>
+        <button id="pauseBtn" class="btn">Pause</button>
+        <div class="status" id="status">Score: 0 | Lives: 3 | Level: 1</div>
+      </div>
+      <div class="footer">Level 2: more bricks, smaller gaps, and a few moving bricks. Good luck!</div>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const statusEl = document.getElementById('status');
+    const W = canvas.width;
+    const H = canvas.height;
+
+    let running = false;
+    let paused = false;
+    let score = 0;
+    let lives = 3;
+    let level = 1;
+    const MAX_LEVEL = 2;
+
+    const paddle = {w:110, h:14, x: (W-110)/2, y: H-50, speed: 9, dx:0};
+    const ball = {r:9, x: W/2, y: paddle.y - 9 - 2, vx: 4, vy: -4, stuck: true};
+
+    let bricks = [];
+    let brickCfg = {};
+
+    // Setup per level (level 1 and 2)
+    function setupLevel(l){
+      bricks = [];
+      if(l === 1){
+        brickCfg = {rows:4, cols:6, w:100, h:20, padding:10, offsetTop:60, offsetLeft:30, moving:[]};
+        ball.vx = 4; ball.vy = -4;
+      } else if(l === 2){
+        // tighter layout, more columns, smaller brick width to fit
+        const cols = 8;
+        const rows = 5;
+        const padding = 8;
+        const totalPadding = padding * (cols - 1);
+        const availableW = W - 60; // leave margins
+        const brickW = Math.floor((availableW - totalPadding) / cols);
+        brickCfg = {rows:rows, cols:cols, w:brickW, h:18, padding:padding, offsetTop:50, offsetLeft:30, moving:[]};
+        // make some bricks flagged as moving
+        // faster ball for level 2
+        ball.vx = 5 * (Math.random() > 0.5 ? 1 : -1); ball.vy = -5;
+      }
+      // create bricks
+      for(let r=0;r<brickCfg.rows;r++){
+        for(let c=0;c<brickCfg.cols;c++){
+          const bx = brickCfg.offsetLeft + c*(brickCfg.w + brickCfg.padding);
+          const by = brickCfg.offsetTop + r*(brickCfg.h + brickCfg.padding);
+          const brick = {x:bx,y:by,w:brickCfg.w,h:brickCfg.h,alive:true, row:r, col:c, baseX:bx, moveOffset:0};
+          // In level 2, mark some top-row bricks as moving horizontally
+          if(level === 2 && (r===0 || r===1) && (c % 3 === 0)){
+            brick.moving = true;
+            brick.moveAmp = 20 + Math.random()*16; // amplitude
+            brick.moveFreq = 0.8 + Math.random()*0.6; // speed
+          }
+          bricks.push(brick);
+        }
+      }
+    }
+
+    function resetGame(fullReset = true){
+      running = false; paused = false;
+      if(fullReset){
+        score = 0; lives = 3; level = 1;
+        ball.r = 9;
+        paddle.w = 110;
+      }
+      paddle.x = (W - paddle.w)/2; paddle.dx=0;
+      ball.x = W/2; ball.y = paddle.y - ball.r - 2; ball.stuck = true;
+      setupLevel(level);
+      updateStatus();
+      draw();
+    }
+
+    function startGame(){
+      if(running) return; running = true; paused = false;
+      lastTime = performance.now();
+      loop(lastTime);
+    }
+
+    function togglePause(){
+      if(!running) return; paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      if(!paused) { lastTime = performance.now(); loop(lastTime); }
+    }
+
+    // Input handlers
+    document.addEventListener('keydown', e=>{
+      if(e.key === 'ArrowLeft') paddle.dx = -paddle.speed;
+      if(e.key === 'ArrowRight') paddle.dx = paddle.speed;
+      if(e.key === ' '){ if(ball.stuck) ball.stuck = false; }
+    });
+    document.addEventListener('keyup', e=>{
+      if(e.key === 'ArrowLeft' || e.key === 'ArrowRight') paddle.dx = 0;
+    });
+
+    canvas.addEventListener('mousemove', e=>{
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      paddle.x = mx - paddle.w/2;
+      clampPaddle();
+      if(ball.stuck){ ball.x = paddle.x + paddle.w/2; }
+    });
+    canvas.addEventListener('touchmove', e=>{
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const t = e.touches[0];
+      const tx = t.clientX - rect.left;
+      paddle.x = tx - paddle.w/2; clampPaddle();
+      if(ball.stuck) ball.x = paddle.x + paddle.w/2;
+    }, {passive:false});
+    canvas.addEventListener('click', ()=>{ if(ball.stuck) ball.stuck = false; });
+
+    startBtn.addEventListener('click', ()=>{ resetGame(); startGame(); });
+    pauseBtn.addEventListener('click', ()=>{ togglePause(); });
+
+    function clampPaddle(){
+      if(paddle.x < 0) paddle.x = 0;
+      if(paddle.x + paddle.w > W) paddle.x = W - paddle.w;
+    }
+
+    function rectsIntersect(r1, r2){
+      return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+    }
+
+    let lastTime = 0;
+    let totalTime = 0;
+    function loop(now){
+      if(!running || paused) return;
+      const deltaMs = now - lastTime;
+      const dt = Math.min(deltaMs/16.666, 3);
+      totalTime += deltaMs/1000;
+      update(dt, totalTime);
+      draw();
+      lastTime = now;
+      requestAnimationFrame(loop);
+    }
+
+    function update(dt, t){
+      // move paddle
+      paddle.x += paddle.dx * dt;
+      clampPaddle();
+
+      // move any moving bricks (only level 2)
+      if(level === 2){
+        for(const b of bricks){
+          if(b.alive && b.moving){
+            b.moveOffset = Math.sin(t * b.moveFreq) * b.moveAmp;
+            b.x = b.baseX + b.moveOffset;
+          }
+        }
+      }
+
+      // ball motion
+      if(ball.stuck){ ball.x = paddle.x + paddle.w/2; ball.y = paddle.y - ball.r - 2; return; }
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+
+      // walls
+      if(ball.x - ball.r < 0){ ball.x = ball.r; ball.vx *= -1; }
+      if(ball.x + ball.r > W){ ball.x = W - ball.r; ball.vx *= -1; }
+      if(ball.y - ball.r < 0){ ball.y = ball.r; ball.vy *= -1; }
+
+      // paddle collision
+      const paddleRect = {x:paddle.x, y:paddle.y, w:paddle.w, h:paddle.h};
+      const ballRect = {x:ball.x - ball.r, y:ball.y - ball.r, w:ball.r*2, h:ball.r*2};
+      if(rectsIntersect(paddleRect, ballRect) && ball.vy > 0){
+        const hitPos = (ball.x - (paddle.x + paddle.w/2)) / (paddle.w/2);
+        const maxBounce = 7.2;
+        ball.vx = hitPos * maxBounce;
+        ball.vy *= -1.03;
+        ball.y = paddle.y - ball.r - 1;
+      }
+
+      // brick collisions
+      for(const b of bricks){
+        if(!b.alive) continue;
+        const brickRect = {x:b.x, y:b.y, w:b.w, h:b.h};
+        if(rectsIntersect(brickRect, ballRect)){
+          b.alive = false;
+          score += (level === 1 ? 10 : 12);
+          // Better collision response: decide whether to flip vx or vy based on overlap
+          // compute centers
+          const overlapX = (ball.x) - (b.x + b.w/2);
+          const overlapY = (ball.y) - (b.y + b.h/2);
+          if(Math.abs(overlapX) > Math.abs(overlapY)){
+            ball.vx *= -1.02;
+          } else {
+            ball.vy *= -1.02;
+          }
+          updateStatus();
+          break;
+        }
+      }
+
+      // ball out of bottom
+      if(ball.y - ball.r > H){
+        lives -= 1;
+        if(lives <= 0){
+          running = false;
+          setTimeout(()=>{ alert('Game Over — Score: ' + score); }, 50);
+        } else {
+          ball.stuck = true;
+          ball.x = paddle.x + paddle.w/2;
+          ball.y = paddle.y - ball.r - 2;
+          ball.vx = 4*(Math.random()>.5?1:-1);
+          ball.vy = -4;
+        }
+        updateStatus();
+      }
+
+      // check win
+      const remaining = bricks.filter(b=>b.alive).length;
+      if(remaining === 0){
+        // advance if there are more levels
+        running = false;
+        if(level < MAX_LEVEL){
+          level += 1;
+          // small reward and reset ball/paddle for next level but keep score and lives
+          setTimeout(()=>{ alert('Level ' + (level-1) + ' Cleared! Advancing to Level ' + level); resetGame(false); startGame(); }, 80);
+        } else {
+          setTimeout(()=>{ alert('All Levels Cleared! Final Score: ' + score); }, 80);
+        }
+      }
+    }
+
+    function updateStatus(){
+      statusEl.textContent = `Score: ${score} | Lives: ${lives} | Level: ${level}`;
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+      // background
+      ctx.fillStyle = '#041628';
+      ctx.fillRect(0,0,W,H);
+
+      // bricks
+      for(const b of bricks){
+        if(!b.alive) continue;
+        const hue = 200 - (b.row * 10) - (b.col % 4) * 6;
+        ctx.fillStyle = `hsl(${hue}deg 60% 50%)`;
+        roundRect(ctx, b.x, b.y, b.w, b.h, 6);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+        ctx.stroke();
+      }
+
+      // paddle
+      roundRect(ctx, paddle.x, paddle.y, paddle.w, paddle.h, 8);
+      ctx.fillStyle = '#d6b84a'; ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.stroke();
+
+      // ball
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2);
+      ctx.fillStyle = '#ffd36b'; ctx.fill();
+      ctx.closePath();
+
+      // HUD
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(12,12,180,36);
+      ctx.fillStyle = '#cfe8ff';
+      ctx.font = '13px ui-sans-serif, system-ui';
+      ctx.fillText(`Score: ${score}`, 22, 34);
+      ctx.fillText(`Lives: ${lives}`, 110, 34);
+    }
+
+    function roundRect(ctx,x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+    }
+
+    // initialize
+    setupLevel(level);
+    draw();
+    updateStatus();
+
+  })();
+  </script>
+</body>
+</html>

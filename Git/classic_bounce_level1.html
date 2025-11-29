@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Classic Bounce — Level 1</title>
+  <style>
+    :root{--bg:#0b1220;--card:#0f1724;--accent:#ffdd57;--muted:#9aa6bf}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#e6eef8;background:linear-gradient(180deg,var(--bg),#071225);}
+    .wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+    .game-card{width:820px;background:linear-gradient(180deg,#07102766,#07122788);border-radius:12px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,0.6)}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0;color:var(--accent)}
+    .meta{color:var(--muted);font-size:13px}
+    #gameCanvas{display:block;background:#041022;border-radius:8px;width:100%;height:480px}
+    .controls{display:flex;gap:12px;align-items:center;margin-top:12px}
+    .btn{background:#0b1730;color:var(--accent);border:1px solid #123; padding:8px 12px;border-radius:8px;cursor:pointer}
+    .btn:active{transform:translateY(1px)}
+    .status{margin-left:auto;color:var(--muted);font-size:14px}
+    .footer{color:var(--muted);font-size:13px;margin-top:8px}
+    @media (max-width:860px){.game-card{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="game-card">
+      <header>
+        <h1>Classic Bounce — Level 1</h1>
+        <div class="meta">Use ← → or Mouse / Touch • Break all bricks to clear level</div>
+      </header>
+
+      <canvas id="gameCanvas" width="780" height="480" aria-label="Classic Bounce canvas"></canvas>
+
+      <div class="controls">
+        <button id="startBtn" class="btn">Start / Restart</button>
+        <button id="pauseBtn" class="btn">Pause</button>
+        <div class="status" id="status">Score: 0 | Lives: 3 | Level: 1</div>
+      </div>
+      <div class="footer">Goal: Destroy all bricks. This single-file game is easy to extend — add levels, powerups, or sound.</div>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const statusEl = document.getElementById('status');
+    const W = canvas.width;
+    const H = canvas.height;
+
+    let running = false;
+    let paused = false;
+    let score = 0;
+    let lives = 3;
+    let level = 1;
+
+    const paddle = {w:100, h:14, x: (W-100)/2, y: H-40, speed: 8, dx:0};
+    const ball = {r:9, x: W/2, y: paddle.y - 9 - 2, vx: 4, vy: -4, stuck: true};
+
+    const bricks = [];
+    const brickCfg = {rows:4, cols:6, w:100, h:20, padding:10, offsetTop:60, offsetLeft:30};
+
+    function initBricks(){
+      bricks.length = 0;
+      for(let r=0;r<brickCfg.rows;r++){
+        for(let c=0;c<brickCfg.cols;c++){
+          const bx = brickCfg.offsetLeft + c*(brickCfg.w + brickCfg.padding);
+          const by = brickCfg.offsetTop + r*(brickCfg.h + brickCfg.padding);
+          bricks.push({x:bx,y:by,w:brickCfg.w,h:brickCfg.h,alive:true});
+        }
+      }
+    }
+
+    function resetGame(){
+      running = false; paused = false;
+      score = 0; lives = 3; level = 1;
+      paddle.x = (W - paddle.w)/2; paddle.dx=0;
+      ball.x = W/2; ball.y = paddle.y - ball.r - 2; ball.vx = 4; ball.vy = -4; ball.stuck = true;
+      initBricks();
+      updateStatus();
+      draw();
+    }
+
+    function startGame(){
+      if(running) return; running = true; paused = false;
+      lastTime = performance.now();
+      loop(lastTime);
+    }
+
+    function togglePause(){
+      if(!running) return; paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      if(!paused) { lastTime = performance.now(); loop(lastTime); }
+    }
+
+    document.addEventListener('keydown', e=>{
+      if(e.key === 'ArrowLeft') paddle.dx = -paddle.speed;
+      if(e.key === 'ArrowRight') paddle.dx = paddle.speed;
+      if(e.key === ' '){ if(ball.stuck) ball.stuck = false; }
+    });
+    document.addEventListener('keyup', e=>{
+      if(e.key === 'ArrowLeft' || e.key === 'ArrowRight') paddle.dx = 0;
+    });
+
+    canvas.addEventListener('mousemove', e=>{
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      paddle.x = mx - paddle.w/2;
+      clampPaddle();
+      if(ball.stuck){ ball.x = paddle.x + paddle.w/2; }
+    });
+
+    canvas.addEventListener('touchmove', e=>{
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const t = e.touches[0];
+      const tx = t.clientX - rect.left;
+      paddle.x = tx - paddle.w/2; clampPaddle();
+      if(ball.stuck) ball.x = paddle.x + paddle.w/2;
+    }, {passive:false});
+
+    canvas.addEventListener('click', ()=>{ if(ball.stuck) ball.stuck = false; });
+
+    startBtn.addEventListener('click', ()=>{ resetGame(); startGame(); });
+    pauseBtn.addEventListener('click', ()=>{ togglePause(); });
+
+    function clampPaddle(){
+      if(paddle.x < 0) paddle.x = 0;
+      if(paddle.x + paddle.w > W) paddle.x = W - paddle.w;
+    }
+
+    function rectsIntersect(r1, r2){
+      return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+    }
+
+    let lastTime = 0;
+    function loop(now){
+      if(!running || paused) return;
+      const dt = Math.min((now - lastTime)/16.666, 3);
+      update(dt);
+      draw();
+      lastTime = now;
+      requestAnimationFrame(loop);
+    }
+
+    function update(dt){
+      paddle.x += paddle.dx * dt;
+      clampPaddle();
+
+      if(ball.stuck){ ball.x = paddle.x + paddle.w/2; ball.y = paddle.y - ball.r - 2; return; }
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+
+      if(ball.x - ball.r < 0){ ball.x = ball.r; ball.vx *= -1; }
+      if(ball.x + ball.r > W){ ball.x = W - ball.r; ball.vx *= -1; }
+      if(ball.y - ball.r < 0){ ball.y = ball.r; ball.vy *= -1; }
+
+      const paddleRect = {x:paddle.x, y:paddle.y, w:paddle.w, h:paddle.h};
+      const ballRect = {x:ball.x - ball.r, y:ball.y - ball.r, w:ball.r*2, h:ball.r*2};
+      if(rectsIntersect(paddleRect, ballRect) && ball.vy > 0){
+        const hitPos = (ball.x - (paddle.x + paddle.w/2)) / (paddle.w/2);
+        const maxBounce = 6.5;
+        ball.vx = hitPos * maxBounce;
+        ball.vy *= -1.05;
+        ball.y = paddle.y - ball.r - 1;
+      }
+
+      for(let b of bricks){
+        if(!b.alive) continue;
+        const brickRect = {x:b.x, y:b.y, w:b.w, h:b.h};
+        if(rectsIntersect(brickRect, ballRect)){
+          b.alive = false;
+          score += 10;
+          ball.vy *= -1.02;
+          updateStatus();
+          break;
+        }
+      }
+
+      if(ball.y - ball.r > H){
+        lives -= 1;
+        if(lives <= 0){
+          running = false;
+          setTimeout(()=>{ alert('Game Over — Score: ' + score); }, 50);
+        } else {
+          ball.stuck = true; ball.x = paddle.x + paddle.w/2; ball.y = paddle.y - ball.r - 2; ball.vx = 4*(Math.random()>.5?1:-1); ball.vy = -4;
+        }
+        updateStatus();
+      }
+
+      const remaining = bricks.filter(b=>b.alive).length;
+      if(remaining === 0){
+        running = false;
+        setTimeout(()=>{ alert('Level Cleared! Score: '+score); }, 50);
+      }
+    }
+
+    function updateStatus(){
+      statusEl.textContent = `Score: ${score} | Lives: ${lives} | Level: ${level}`;
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+      ctx.fillStyle = '#051628';
+      ctx.fillRect(0,0,W,H);
+
+      for(const b of bricks){
+        if(!b.alive) continue;
+        const rowIndex = Math.floor((b.y - brickCfg.offsetTop) / (brickCfg.h + brickCfg.padding));
+        ctx.fillStyle = `hsl(${180 - rowIndex*12}deg 60% 50%)`;
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+      }
+
+      ctx.fillStyle = '#d6b84a';
+      ctx.fillRect(paddle.x, paddle.y, paddle.w, paddle.h);
+
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2);
+      ctx.fillStyle = '#ffd36b'; ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(10,10,150,34);
+      ctx.fillStyle = '#cfe8ff';
+      ctx.font = '13px ui-sans-serif';
+      ctx.fillText(`Score: ${score}`, 18, 32);
+    }
+
+    initBricks();
+    draw();
+    updateStatus();
+  })();
+  </script>
+</body>
+</html>
